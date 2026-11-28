@@ -1,0 +1,65 @@
+name: Синхронизация данных
+
+on:
+  schedule:
+    # Автоматический запуск каждые 30 минут
+    - cron: '*/30 * * * *'
+  workflow_dispatch: # Ручной запуск
+
+permissions:
+  contents: write
+
+jobs:
+  sync-job:
+    name: Выполнение задачи
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Загрузка основного репозитория
+      - name: Загрузка основного репозитория
+        uses: actions/checkout@v4
+
+      # 2. Загрузка приватного репозитория
+      - name: Загрузка приватного модуля
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.PRIVATE_REPO_NAME }}
+          token: ${{ secrets.GH_PAT }}
+          path: private_core
+
+      # 3. Настройка окружения Python
+      - name: Установка Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      # 4. Установка зависимостей
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests pillow firebase-admin urllib3
+
+      # 5. Запуск скрипта и синхронизация
+      - name: Обработка и синхронизация данных
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          GITHUB_RAW_BASE: "https://raw.githubusercontent.com/koalakingkong/fctv-private/main"
+        run: |
+          python private_core/fc2p.py --firebase
+
+      # 6. Сохранение сгенерированных файлов и кэша
+      - name: Сохранение и отправка файлов
+        run: |
+          mkdir -p logos
+          if [ -d "private_core/logos" ]; then
+            cp -r private_core/logos/* logos/ 2>/dev/null || true
+          fi
+          if [ -f "private_core/banner_cache.json" ]; then
+            cp private_core/banner_cache.json ./banner_cache.json 2>/dev/null || true
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add logos/ banner_cache.json 2>/dev/null || true
+          git diff --staged --quiet || (git commit -m "chore: обновление файлов [skip ci]" && git push)
